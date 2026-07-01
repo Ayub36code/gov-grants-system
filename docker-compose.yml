@@ -1,0 +1,79 @@
+version: '3.9'
+
+services:
+  # ── PostgreSQL Database ──────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: gov_grants_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: gov_grants_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-SecurePass123!}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d gov_grants_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - gov_grants_net
+
+  # ── NestJS Application ───────────────────────────────────────
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+    container_name: gov_grants_app
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-SecurePass123!}@postgres:5432/gov_grants_db?schema=public
+      NODE_ENV: production
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - app_uploads:/app/uploads
+      - app_logs:/app/logs
+    networks:
+      - gov_grants_net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/health/ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ── pgAdmin (dev/staging only) ───────────────────────────────
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: gov_grants_pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@grants.gov.ug
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-Admin@12345}
+    ports:
+      - "5050:80"
+    depends_on:
+      - postgres
+    networks:
+      - gov_grants_net
+    profiles:
+      - dev
+
+volumes:
+  postgres_data:
+  app_uploads:
+  app_logs:
+
+networks:
+  gov_grants_net:
+    driver: bridge
